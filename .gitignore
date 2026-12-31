@@ -1,0 +1,30 @@
+# Release archives & packaged ZIPs (attached to GitHub Releases, not tracked in Git)
+/*.zip
+
+# WordPress / PHP secrets & local config
+wp-config.php
+wp-config-*.php
+.env
+.env.*
+*.key
+*.pem
+
+# Dependencies (not required for the compiled theme, ignored if added locally)
+node_modules/
+vendor/
+
+# Caches, logs & temporary files
+.cache/
+tmp/
+temp/
+*.tmp
+*.log
+*.bak
+*.swp
+*~
+
+# OS & editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

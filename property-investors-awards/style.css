@@ -1,0 +1,22 @@
+/*
+Theme Name: Property Investors Awards
+Theme URI: https://propertyinvestorsawards.co.uk/
+Author: Property Investors Awards
+Author URI: https://propertyinvestorsawards.co.uk/
+Description: Custom immersive 3D WordPress theme for the Property Investors Awards featuring editable Customizer event details, Custom Post Types for nominations and ticket reservations, and REST API endpoints.
+Version: 1.0.0
+Requires at least: 6.4
+Tested up to: 6.7
+Requires PHP: 8.0
+Text Domain: property-investors-awards
+License: GNU General Public License v2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+*/
+
+html,
+body {
+  background-color: #111013;
+  color: #f7f4ef;
+  margin: 0;
+  padding: 0;
+}
