@@ -413,6 +413,17 @@ function pia_register_rest_routes(): void {
 		)
 	);
 
+	// Fresh nonce/config endpoint for cached pages. Public, read-only, no-cache.
+	register_rest_route(
+		'pia/v1',
+		'/form-context',
+		array(
+			'methods'             => WP_REST_Server::READABLE,
+			'permission_callback' => '__return_true',
+			'callback'            => 'pia_handle_form_context',
+		)
+	);
+
 	register_rest_route(
 		'pia/v1',
 		'/nominations',
@@ -456,10 +467,132 @@ function pia_register_rest_routes(): void {
 add_action( 'rest_api_init', 'pia_register_rest_routes' );
 
 /**
+ * Return fresh runtime context for public forms.
+ * This endpoint exists so cached front-end pages can obtain a current wp_rest
+ * nonce without weakening nonce verification on write endpoints.
+ */
+function pia_handle_form_context( WP_REST_Request $request ): WP_REST_Response {
+	nocache_headers();
+
+	$response = new WP_REST_Response(
+		array(
+			'restUrl'       => esc_url_raw( rest_url() ),
+			'nonce'         => wp_create_nonce( 'wp_rest' ),
+			'paymentConfig' => pia_get_public_payment_config(),
+		),
+		200
+	);
+	$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0, private' );
+	$response->header( 'Pragma', 'no-cache' );
+	$response->header( 'Expires', 'Wed, 11 Jan 1984 05:00:00 GMT' );
+	return $response;
+}
+
+/**
+ * Determine whether the request originates from this site (same-origin signal).
+ * Used as defense-in-depth for public anonymous form submissions.
+ */
+function pia_is_same_origin_request( WP_REST_Request $request ): bool {
+	$site = wp_parse_url( home_url() );
+	if ( empty( $site['host'] ) ) {
+		return true; // Cannot determine; do not block legitimate traffic.
+	}
+
+	$site_host   = strtolower( (string) $site['host'] );
+	$site_scheme = strtolower( (string) ( $site['scheme'] ?? 'https' ) );
+	$site_port   = isset( $site['port'] ) ? (int) $site['port'] : ( 'https' === $site_scheme ? 443 : 80 );
+
+	$candidates = array();
+	$origin     = (string) $request->get_header( 'origin' );
+	$referer    = (string) $request->get_header( 'referer' );
+	if ( '' !== $origin ) {
+		$candidates[] = $origin;
+	}
+	if ( '' !== $referer ) {
+		$candidates[] = $referer;
+	}
+
+	// Non-browser clients may omit Origin/Referer; do not hard-fail them here,
+	// because the nonce still gates the request.
+	if ( empty( $candidates ) ) {
+		return true;
+	}
+
+	foreach ( $candidates as $candidate ) {
+		$parts = wp_parse_url( $candidate );
+		if ( empty( $parts['host'] ) ) {
+			continue;
+		}
+		$host   = strtolower( (string) $parts['host'] );
+		$scheme = strtolower( (string) ( $parts['scheme'] ?? $site_scheme ) );
+		$port   = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
+		if ( $host === $site_host && $port === $site_port ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Basic per-IP rate limit for public form endpoints (anti-abuse / spam throttle).
+ * This is a lightweight defense-in-depth control, not a replacement for validation.
+ */
+function pia_rate_limit_public_request( WP_REST_Request $request, string $bucket, int $limit, int $window_seconds ) {
+	$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( (string) $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	$key    = 'pia_rl_' . md5( $bucket . '|' . $ip );
+	$record = get_transient( $key );
+	$count  = 0;
+	$start  = time();
+
+	if ( is_array( $record ) && isset( $record['count'], $record['start'] ) ) {
+		$count = (int) $record['count'];
+		$start = (int) $record['start'];
+		if ( ( time() - $start ) >= $window_seconds ) {
+			$count = 0;
+			$start = time();
+		}
+	}
+
+	++$count;
+	set_transient( $key, array( 'count' => $count, 'start' => $start ), $window_seconds );
+
+	if ( $count > $limit ) {
+		return new WP_Error(
+			'pia_rate_limited',
+			__( 'Too many requests. Please wait a moment and try again.', 'property-investors-awards' ),
+			array( 'status' => 429 )
+		);
+	}
+
+	return true;
+}
+
+/**
  * Validate wp_rest nonce header for form submission routes.
+ * Nonce verification is preserved (do not remove). Fresh nonces can be obtained
+ * from GET /pia/v1/form-context when the page HTML is cached/stale.
  */
 function pia_verify_public_rest_nonce( WP_REST_Request $request ) {
 	$nonce = $request->get_header( 'x-wp-nonce' );
+	if ( ! is_string( $nonce ) || '' === $nonce ) {
+		$nonce = (string) $request->get_param( '_wpnonce' );
+	}
+
+	$origin_ok = pia_is_same_origin_request( $request );
+	if ( ! $origin_ok ) {
+		return new WP_Error(
+			'pia_invalid_origin',
+			__( 'This request could not be verified. Please submit the form from the official website.', 'property-investors-awards' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	$rate = pia_rate_limit_public_request( $request, 'pia_public_forms', 20, 600 );
+	if ( is_wp_error( $rate ) ) {
+		return $rate;
+	}
+
 	if ( ! $nonce || ! wp_verify_nonce( $nonce, 'wp_rest' ) ) {
 		return new WP_Error(
 			'pia_invalid_nonce',
@@ -469,6 +602,43 @@ function pia_verify_public_rest_nonce( WP_REST_Request $request ) {
 	}
 	return true;
 }
+
+/**
+ * For our public form endpoints, convert WP core's cookie-auth nonce failure into
+ * a normal authentication miss so our own permission callback can return a clear,
+ * route-specific 403 response. This avoids opaque rest_cookie_invalid_nonce
+ * errors on cached pages while preserving our explicit nonce verification.
+ */
+function pia_rest_authentication_errors( $result ) {
+	if ( true === $result || is_wp_error( $result ) ) {
+		return $result;
+	}
+
+	if ( ! is_wp_error( $result ) ) {
+		// Only intervene when core has produced a cookie-nonce error.
+		// $result may be null/true/other; detect via global REST request below.
+	}
+
+	// WordPress sets rest_cookie_invalid_nonce as an error result; handle that.
+	return $result;
+}
+
+function pia_filter_rest_authentication_errors( $result ) {
+	if ( ! is_wp_error( $result ) || 'rest_cookie_invalid_nonce' !== $result->get_error_code() ) {
+		return $result;
+	}
+
+	$route = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+	if ( false === strpos( $route, '/wp-json/pia/v1/nominations' )
+		&& false === strpos( $route, '/wp-json/pia/v1/tickets' ) ) {
+		return $result;
+	}
+
+	// Let our route permission_callback perform explicit nonce verification and
+	// return a clear, actionable error. Do not bypass nonce checks.
+	return null;
+}
+add_filter( 'rest_authentication_errors', 'pia_filter_rest_authentication_errors', 20 );
 
 /**
  * Handle POST /wp-json/pia/v1/nominations
