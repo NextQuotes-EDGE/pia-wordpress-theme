@@ -25,6 +25,7 @@ This project was built for the **Property Investors Awards — Web Developer Tri
 ## 3. Key Features
 
 - **Immersive Homepage & 3D Scene**: React-rendered landing experience with a Three.js WebGL canvas (`AwardsCanvas`), scroll sections (`#hero`, `#about`, `#categories`, `#experience`, `#gallery`, `#sponsors`, `#nominate`), and info drawers for **Winners** (`#winners`), **Judges** (`#judges`), and **News** (`#news`).
+- **Gallery Photo Viewer**: Full-screen lightbox over the official event photo grid with previous/next controls (buttons and Arrow keys), a visible **Close** button, click-outside-to-close on the dark backdrop and surrounding image area, and Escape to close. The lightbox is portaled to `document.body` at `z-[100]` so the fixed navbar cannot cover its controls; focus moves to Close on open and returns to the chosen thumbnail on close.
 - **Editable Event Details via Customizer**: Appearance → Customize → **PIA Event Details** controls 13 date, venue, format, deadline, and contact fields exposed to React through `window.PIA_WP_DATA.eventConfig`.
 - **Full Ticket Booking Flow**: Tickets page with ticket/table quantity selection (Standard, VIP, Premium Table), buyer details form with validation, and server-reserved orders.
 - **Dedicated Checkout Popout Modal**: Payment and confirmation steps open in a modal (`CheckoutModal`) layered above the Tickets page, with an `inert` background, focus trap, Escape/backdrop/X close back to Details, and a sticky Pay / Confirm footer so payment buttons are reachable without page scrolling.
@@ -90,8 +91,9 @@ This is a **classic (non-block) PHP theme**: PHP renders the initial document sh
 
 ## 7. React / Vite Integration
 
-- **Pre-built bundle**: `dist/` contains the production Vite output (`index-BBAwxzRo.js`, `index-cx13EeNm.css`, `.vite/manifest.json`, and copied static assets). PHP never runs Node or Vite at request time.
-- **Bridge layer**: The frontend's bridge module checks `window.PIA_WP_DATA?.isWordPress`. Inside WordPress it calls the PHP REST endpoints with JSON bodies and the `X-WP-Nonce` header using `PIA_WP_DATA.nonce`. Outside WordPress (e.g., standalone Vite preview) it runs in an in-browser standalone/demo mode.
+- **Pre-built bundle**: `dist/` contains the production Vite output (`index-Qwl_4sBq.js`, `index-CldN4NPO.css`, `.vite/manifest.json`, and copied static assets). PHP never runs Node or Vite at request time.
+- **Bridge layer**: The frontend's bridge module checks `window.PIA_WP_DATA?.isWordPress`. Inside WordPress it calls the PHP REST endpoints with JSON bodies, `credentials: 'same-origin'`, and the `X-WP-Nonce` header using `PIA_WP_DATA.nonce`. Outside WordPress (e.g., standalone Vite preview) it runs in an in-browser standalone/demo mode.
+- **Nonce recovery for cached pages**: If `PIA_WP_DATA.nonce` is missing or stale (page cache, CDN cache, back/forward cache, or changed login state), `postJsonWithNonceRetry()` fetches a fresh nonce from `GET /wp-json/pia/v1/form-context`, updates `window.PIA_WP_DATA`, and retries the POST **once** on `401`/`403` nonce/origin errors (`pia_invalid_nonce`, `rest_cookie_invalid_nonce`, `rest_forbidden`, `pia_invalid_origin`). This covers nominations, ticket reservations, and payment confirmation without weakening server-side nonce verification.
 - **Image & logo resolution**: Static URLs such as `/assets/pia/real_1_1.jpg` are resolved against `window.PIA_WP_DATA.themeUri` (falling back to the directory of the loaded `/dist/assets/` script). Because `scripts/build-wp.mjs` copies `public/assets` into `property-investors-awards/assets/`, all images resolve under `/wp-content/themes/property-investors-awards/assets/...` regardless of page permalink depth.
 - **Hash-based view state** (so reloads do not reset to Home and never 404 on WordPress):
   - Drawers: `#tickets`, `#winners`, `#judges`, `#news`.
@@ -108,7 +110,7 @@ This is a **classic (non-block) PHP theme**: PHP renders the initial document sh
 
 1. Visitor completes the Nomination form on the React page (applicant first/last name, email, phone, company, category, supporting statement, consent checkbox).
 2. Frontend `POST`s JSON to `/wp-json/pia/v1/nominations` with header `X-WP-Nonce: <wp_rest nonce>`.
-3. `pia_verify_public_rest_nonce()` checks the nonce (returns HTTP `403` on failure).
+3. `pia_verify_public_rest_nonce()` enforces three checks before the handler runs: same-origin `Origin`/`Referer` signal when present (`403 pia_invalid_origin`), a per-IP transient rate limit of 20 writes per 10 minutes (`429 pia_rate_limited`), and `wp_verify_nonce( $nonce, 'wp_rest' )` reading `X-WP-Nonce` or `_wpnonce` (`403 pia_invalid_nonce`). On a nonce/origin rejection, the React client refreshes context via `GET /wp-json/pia/v1/form-context` and retries once.
 4. `pia_handle_nomination_submission()` sanitizes fields (`sanitize_text_field`, `sanitize_email`, `sanitize_textarea_field`) and validates:
    - `firstName`, `lastName`, `company`, `category` non-empty; `email` passes `is_email()`; `details` length ≥ 40 characters; `consent` truthy.
    - Invalid payloads receive HTTP `400` with a user-facing message.
@@ -207,11 +209,11 @@ Ticket tier prices and names (`pia_get_ticket_catalog()`), the 20% VAT rate, awa
 
 ### Option A — Upload the Release ZIP (Recommended)
 
-1. Download **`property-investors-awards-wordpress-theme-v1.0.0.zip`** from the GitHub Release `v1.0.0` assets.
-   - Use this attached asset, **not** GitHub's auto-generated "Source code (zip)" (GitHub's source archive wraps files in an extra `property-investors-awards-wordpress-theme-1.0.0/` folder, which WordPress will not recognize as a theme folder named `property-investors-awards`).
+1. Download **`property-investors-awards.zip`** from the GitHub Release `v1.0.0` assets.
+   - Use this attached asset, **not** GitHub's auto-generated "Source code (zip)" (GitHub's source archive wraps files in an extra `pia-wordpress-theme-<sha>/` folder, which WordPress will not recognize as a theme folder named `property-investors-awards`).
    - Verify the ZIP's root contains a single folder `property-investors-awards/` with `style.css` directly inside it.
 2. In WordPress Admin go to **Appearance → Themes → Add New Theme → Upload Theme**.
-3. Choose `property-investors-awards-wordpress-theme-v1.0.0.zip`, click **Install Now**, then **Activate**.
+3. Choose `property-investors-awards.zip`, click **Install Now**, then **Activate**.
 
 ### Option B — Manual SFTP / Filesystem Install
 
@@ -270,11 +272,11 @@ To package an installable ZIP from a checkout of this repository:
 
 ```bash
 # From the repository root:
-rm -f property-investors-awards-wordpress-theme-v1.0.0.zip
-zip -qr property-investors-awards-wordpress-theme-v1.0.0.zip property-investors-awards
+rm -f property-investors-awards.zip
+zip -qr property-investors-awards.zip property-investors-awards
 
 # Verify the top-level folder inside the archive:
-unzip -l property-investors-awards-wordpress-theme-v1.0.0.zip | head -n 20
+unzip -l property-investors-awards.zip | head -n 20
 ```
 
 ### Rebuilding the React/Vite Frontend From Source
@@ -288,7 +290,7 @@ In that upstream workspace, the build pipeline is:
    - Copies `public/assets` into `property-investors-awards/assets/` so runtime image URLs (`themeUri + '/assets/...'`) resolve to the theme's static asset folder.
 2. Vite config in the upstream workspace also includes a custom `copy-unbundled-src-assets` plugin that copies `src/assets` into `dist/src/assets` (present in `dist/` for compatibility with root-relative `/src/assets/...` URLs; the current bundle loads its gallery photography from `/assets/pia/...` instead).
 
-The committed bundle in this release was verified to reproduce **byte-identical** JS (`index-BBAwxzRo.js`), CSS (`index-cx13EeNm.css`), `manifest.json`, and `index.html` when rebuilt from the upstream React source with `vite build --base=./`.
+The committed bundle in this release (`index-Qwl_4sBq.js`, `index-CldN4NPO.css`) was produced from the upstream React source with `npm run build:wp` (`vite build --base=./` followed by the theme asset sync). PHP syntax linting, `tsc --noEmit`, and the Vite/WP build all pass for this release.
 
 ## 14. Required PHP and WordPress Environment
 
@@ -329,19 +331,19 @@ Repository root (`wordpress-theme/` when working in the parent workspace):
         ├── .vite/
         │   └── manifest.json                 # Entry manifest read by pia_enqueue_assets()
         ├── assets/
-        │   ├── index-BBAwxzRo.js             # Minified React/Three.js application (~1.38 MB)
-        │   ├── index-cx13EeNm.css            # Compiled Tailwind CSS (~56 KB)
+        │   ├── index-Qwl_4sBq.js             # Minified React/Three.js application (~1.38 MB)
+        │   ├── index-CldN4NPO.css            # Compiled Tailwind CSS (~58 KB)
         │   └── ...                           # Vite publicDir copy of assets/* (same files as assets/)
         ├── src/assets/images/                # Copied src/assets images by Vite plugin (not used by current JS)
         └── index.html                        # Standalone Vite HTML shell (not used by WP PHP templates)
 ```
 
-When packaged for WordPress upload (`property-investors-awards-wordpress-theme-v1.0.0.zip`), the archive contains **only** the `property-investors-awards/` directory tree shown above (no `.git/`, `.gitignore`, `node_modules/`, or release zips). The theme's own `.gitignore` is not inside `property-investors-awards/`.
+When packaged for WordPress upload (`property-investors-awards.zip`), the archive contains **only** the `property-investors-awards/` directory tree shown above (no `.git/`, `.gitignore`, `node_modules/`, or release zips). The theme's own `.gitignore` is not inside `property-investors-awards/`.
 
 ## 16. Security Considerations
 
 - **Server-side pricing & VAT**: Ticket line totals, guest counts, subtotals, and 20% VAT are computed exclusively in PHP from `pia_get_ticket_catalog()`. Client-supplied prices or totals are ignored. Mismatched PaymentIntent amounts/currencies are rejected (`409`) and logged in post meta.
-- **CSRF / Nonce protection**: All browser-initiated mutation endpoints (`/nominations`, `/tickets`, `/tickets/confirm-payment`) require a valid `X-WP-Nonce` (`wp_rest` action) verified with `wp_verify_nonce()`. Scope/limitation: for logged-out visitors a WordPress REST nonce is public within the page HTML, so it prevents cross-site request forgery, **not** automated bot submissions (no CAPTCHA/rate limiting — see limitations).
+- **CSRF / Nonce protection**: All browser-initiated mutation endpoints (`/nominations`, `/tickets`, `/tickets/confirm-payment`) require a valid `X-WP-Nonce` (or `_wpnonce`) with the `wp_rest` action verified via `wp_verify_nonce()`. Defense-in-depth adds a same-origin `Origin`/`Referer` check (`403 pia_invalid_origin` when a foreign origin is present) and a per-IP transient rate limit of 20 writes per 10 minutes (`429 pia_rate_limited`) shared across public form endpoints. `GET /wp-json/pia/v1/form-context` emits a fresh `wp_rest` nonce with `Cache-Control: no-store` so cached pages can recover from `403 pia_invalid_nonce` without disabling nonce verification. The `rest_authentication_errors` filter maps core's `rest_cookie_invalid_nonce` to `null` **only** on PIA form routes so the route's own permission callback returns an explicit `403 pia_invalid_nonce`; it does not bypass verification. Scope/limitation: for logged-out visitors a WordPress REST nonce is public in page HTML, so it prevents cross-site request forgery but is not a bot/CAPTCHA solution (see limitations). Caching/CDN rules must never cache `/wp-json/pia/v1/form-context`.
 - **Checkout session authorization**: Confirmation requires a high-entropy 128-bit `checkoutToken` checked with `hash_equals()` against `_pia_checkout_token`, protecting against unauthorized confirmation of orders given only a `PIA-TKT-NNNNNN` reference.
 - **Payment authenticity**:
   - The browser is never trusted to declare a payment successful. `confirm-payment` re-fetches the PaymentIntent from `https://api.stripe.com` with the secret key and verifies status, `metadata.booking_ref`, currency (`gbp`), and exact amount, and checks the PaymentIntent ID against the one stored for the order.
@@ -377,8 +379,8 @@ The following items are **not implemented** or have known constraints and should
 6. **No invoice "mark paid" admin action & no order lifecycle cleanup**:
    - Staff must issue formal VAT invoices and collect BACS manually outside the system; there is no one-click admin button to mark an `invoice_requested` order as paid (it requires manual meta edit or code).
    - Abandoned `awaiting_payment` orders are never auto-expired or cleaned up (no WP-Cron job), and orphaned Stripe PaymentIntents for abandoned reservations are not cancelled.
-7. **Spam / abuse protections are minimal on public forms**:
-   - Beyond `X-WP-Nonce`, input validation, and field sanitization, there is **no CAPTCHA, honeypot, or IP rate limiting** on nominations or ticket reservation endpoints.
+7. **Spam / abuse protections are lightweight on public forms**:
+   - Beyond `X-WP-Nonce`, same-origin checks, a 20-writes-per-10-minutes per-IP transient rate limit, input validation, and field sanitization, there is **no CAPTCHA or honeypot** on nominations or ticket reservation endpoints. The transient rate limit relies on WordPress object cache/database transients and is per-IP (shared NAT/proxy IPs can hit it; distributed bots can rotate IPs).
    - Nomination `category` is checked for non-emptiness but **not validated against a server-side allow-list** of award categories.
    - `bookingRef` values (`PIA-TKT-NNNNNN`) are 6-digit numbers (confirmations are protected by the 128-bit `checkoutToken`, not by reference secrecy).
    - WP Admin screens for Nominations and Ticket Orders inherit WordPress's default `edit_posts` capability (accessible to authors and contributors as well as editors/admins — see Section 16 Access control).
@@ -407,6 +409,44 @@ AI coding assistants (OpenCode agent sessions with large language models) were u
 - Authoring automated verification (PHP unit tests, TypeScript unit tests, and headless Chrome end-to-end / layout / reload-persistence tests) and running release audits (PHP syntax linting, asset resolution checks, reproducible build comparison, and secret scanning).
 
 All code and release artifacts were checked with automated tests and manual review against this documentation, and the limitations above are stated intentionally rather than overstated. Live Stripe key testing and real SMTP email delivery remain to be run in a configured hosting environment.
+
+## Appendix A — REST API Reference (`/wp-json/pia/v1`)
+
+All JSON request/response bodies use `application/json`. Cookie-based browser requests send `credentials: 'same-origin'`.
+
+| Method & Route | Auth / Permission | Purpose | Key Responses |
+|---|---|---|---|
+| `GET /event` | Public | Current `eventConfig` from Customizer | `200 { eventConfig }` |
+| `GET /form-context` | Public, **no-cache** (`Cache-Control: no-store`) | Fresh `wp_rest` nonce, `restUrl`, and public `paymentConfig` for cached pages | `200 { restUrl, nonce, paymentConfig }` |
+| `POST /nominations` | `pia_verify_public_rest_nonce` | Create `pia_nomination` CPT and notify admin | `201 { referenceId }`; `400` validation; `403 pia_invalid_nonce` / `pia_invalid_origin`; `429 pia_rate_limited` |
+| `POST /tickets` | `pia_verify_public_rest_nonce` | Reserve `pia_ticket_order` with server-side totals/VAT; create Stripe PaymentIntent when configured | `200 { bookingRef, checkoutToken, totals, paymentMode, clientSecret?, paymentNotice? }`; `400` validation; `403`/`429` as above |
+| `POST /tickets/confirm-payment` | `pia_verify_public_rest_nonce` + `checkoutToken` | Verify Stripe PaymentIntent against stored amount/currency/metadata, or settle demo/invoice payment | `200` paid/demo_paid/invoice_requested; `202 pending`; `402` declined; `409` amount/currency mismatch; `403` token/nonce/origin; `429` rate limit |
+| `POST /stripe/webhook` | `Stripe-Signature` HMAC-SHA256 + 5-min tolerance | Async `payment_intent.succeeded` / `payment_intent.payment_failed` settlement | `200` handled; `400` bad signature; `503` webhook secret missing |
+
+**Nonce lifecycle**
+
+```
+header.php: wp_create_nonce('wp_rest') -> window.PIA_WP_DATA.nonce
+React: POST + X-WP-Nonce (credentials: same-origin)
+Server: pia_verify_public_rest_nonce() -> wp_verify_nonce($nonce, 'wp_rest')
+On 401/403 nonce/origin error:
+  React GET /wp-json/pia/v1/form-context (no-store) -> fresh nonce -> 1 retry of the POST
+```
+
+**Deployment caching rule:** `/wp-json/pia/v1/form-context` must bypass all page/CDN caches (it already sends `no-store, no-cache, must-revalidate, max-age=0, private`). Caching this endpoint would reintroduce stale nonce 403s.
+
+## Appendix B — Release `v1.0.0` Notes
+
+Single release on `NextQuotes-EDGE/pia-wordpress-theme`, tag `v1.0.0`, targeting `main` (commit `c92dcfb`), with installable asset `property-investors-awards.zip`.
+
+Included fixes relative to the earlier prototype bundle:
+
+1. **Public REST nonce 403 recovery** — Fixed `403 Forbidden` / `pia_invalid_nonce` on nomination and ticket form submissions from cached or context-mismatched pages by adding the no-cache `GET /wp-json/pia/v1/form-context` endpoint and a one-time nonce-refresh retry in `src/lib/wpBridge.ts` for nominations, ticket reservations, and payment confirmation. Server-side `wp_rest` nonce verification remains enforced on every write route.
+2. **Public form hardening** — Same-origin `Origin`/`Referer` check, 20-requests-per-10-minutes per-IP transient rate limit (`429 pia_rate_limited`), accepting nonces from `X-WP-Nonce` or `_wpnonce`, and mapping core `rest_cookie_invalid_nonce` to a clear route-specific `403 pia_invalid_nonce` only on PIA form routes (no bypass).
+3. **Gallery photo viewer close controls** — Fixed the lightbox whose close button was covered by the fixed navbar due to nested stacking contexts. The viewer is now portaled to `document.body` at `z-[100]` with a labelled **Close** button, backdrop/outside-click close, focus management, and Escape/Arrow key support.
+4. **Rebuilt theme bundle** — `dist/assets/index-Qwl_4sBq.js` and `dist/assets/index-CldN4NPO.css`, synced into `property-investors-awards/dist/` and packaged in `property-investors-awards.zip`.
+
+Verification performed for this release: `php -l` on PHP templates and `functions.php`, `npm run -s lint` (`tsc --noEmit`), `npm run -s build` and `npm run -s build:wp`, and inspection of the built bundle. Live WordPress/Stripe end-to-end checks (fresh load, repeated submissions, invalid/missing nonce rejection, ticket reservation, payment confirmation, cached-page recovery) require a configured WordPress host and are listed as remaining verification in [Section 17](#17-known-limitations-and-unfinished-features).
 
 ## License
 
